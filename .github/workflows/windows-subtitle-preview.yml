@@ -1,0 +1,87 @@
+name: Windows subtitle preview
+on:
+  push:
+    branches: [build/windows-subtitle-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-subtitle-preview
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.repository == 'MqMrMqR/harbor'
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      HARBOR_CAPSTAN_OPTIONAL: "1"
+      HARBOR_SUBTITLE_PREVIEW: "1"
+      VITE_HARBOR_SUBTITLE_PREVIEW: "1"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            harbor-core
+            src-tauri
+          cache-on-failure: true
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check subtitle preparation and selection
+        run: node --experimental-loader ./scripts/node-test-loader.mjs --test tests/subtitle-preparation.test.ts tests/subtitle-fetch-selection.test.ts
+      - name: Prepare Windows assets
+        run: pnpm run setup
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.401'
+      - name: Build optional save editor
+        continue-on-error: true
+        run: node tools/pokemon-engine/build.mjs --fetch-source "${{ runner.temp }}/harbor-pokemon-source" --output src-tauri/resources/pokemon-engine --artifacts "${{ runner.temp }}/harbor-pokemon-build"
+      - name: Build Windows x64 without running an installer
+        run: pnpm tauri build --no-bundle
+      - name: Assemble standalone directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = New-Item -ItemType Directory -Path 'Harbor-Subtitle-Preview'
+          Copy-Item 'src-tauri/target/release/harbor.exe' $out
+          Copy-Item 'src-tauri/libmpv/libmpv-2.dll' $out
+          Copy-Item 'src-tauri/vcruntime/*.dll' $out
+          foreach ($name in 'ffmpeg','ffprobe','yt-dlp','mpv') {
+            Copy-Item "src-tauri/binaries/$name-x86_64-pc-windows-msvc.exe" (Join-Path $out "$name.exe")
+          }
+          Copy-Item 'src-tauri/fonts' $out -Recurse
+          Copy-Item 'src-tauri/THIRD-PARTY-NOTICES.txt' (Join-Path $out 'notices.txt')
+          $resources = New-Item -ItemType Directory -Path (Join-Path $out 'resources')
+          foreach ($name in 'harbor-stream-blocker','capstan','pokemon-engine') {
+            Copy-Item "src-tauri/resources/$name" $resources -Recurse
+          }
+          @(
+            "Harbor 0.9.246 - Windows x64 subtitle preview"
+            "Build commit $env:GITHUB_SHA"
+            "Includes fix ef8dfaf7. Extract the entire folder and exit installed Harbor, including the tray, before starting harbor.exe."
+            "This build uses the same app.harbor profile. Changes to data and settings are shared."
+            "No installer, updater or Windows URL registration. Close this build to use the installed copy again."
+          ) | Set-Content (Join-Path $out 'PREVIEW.txt') -Encoding utf8
+          Get-FileHash "$out/harbor.exe" -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Harbor-0.9.246-Subtitle-Preview-Windows-x64
+          path: Harbor-Subtitle-Preview/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 3

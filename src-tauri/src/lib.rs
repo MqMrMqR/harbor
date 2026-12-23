@@ -166,6 +166,9 @@ mod p2p_android;
 
 #[cfg(desktop)]
 pub(crate) fn release_stremio_scheme(app: &tauri::AppHandle) {
+    if option_env!("HARBOR_SUBTITLE_PREVIEW").is_some() {
+        return;
+    }
     use std::io::Write;
     use tauri_plugin_deep_link::DeepLinkExt;
     let msg = match app.deep_link().unregister("stremio") {
@@ -235,6 +238,9 @@ fn close_aux_windows(app: tauri::AppHandle) {
 #[cfg(desktop)]
 #[tauri::command]
 async fn deeplink_set_stremio(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if option_env!("HARBOR_SUBTITLE_PREVIEW").is_some() {
+        return Ok(());
+    }
     use tauri_plugin_deep_link::DeepLinkExt;
     if enabled {
         app.deep_link()
@@ -939,7 +945,7 @@ pub fn run() {
             #[cfg(feature = "music")]
             music::initialize(app.handle()).map_err(std::io::Error::other)?;
             #[cfg(windows)]
-            {
+            if option_env!("HARBOR_SUBTITLE_PREVIEW").is_none() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 if let Err(e) = app.deep_link().register_all() {
                     eprintln!("[harbor::deep-link] register_all failed: {:?}", e);
